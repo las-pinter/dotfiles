@@ -12,3 +12,4 @@ extract() {
     *) echo "unknown archive: $1" ;;
   esac
 }
+

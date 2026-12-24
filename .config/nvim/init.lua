@@ -377,7 +377,19 @@ do
     -- gopls = {},
     -- pyright = {},
     -- tsc = {},
-    -- rust_analyzer = {},
+    rust_analyzer = {
+      settings = {
+        ['rust-analyzer'] = {
+          check = { command = 'clippy' },
+          cargo = { allFeatures = true },
+          inlayHints = {
+            lifetimeElisionHints = { enable = 'always' },
+            closureReturnTypeHints = { enable = 'always' },
+            bindingModeHints = { enable = true },
+          },
+        },
+      },
+    },
     stylua = {},
     lua_ls = {
       on_init = function(client)
@@ -453,10 +465,8 @@ do
         return nil
       end
     end,
-    default_format_opts = {
-      lsp_format = 'fallback',
-    },
-    formatters_by_ft = {},
+    default_format_opts = {},
+    formatters_by_ft = { rust = { 'rustfmt' } },
   }
 
   vim.keymap.set({ 'n', 'v' }, '<leader>f', function() require('conform').format { async = true } end, { desc = '[F]ormat buffer' })
