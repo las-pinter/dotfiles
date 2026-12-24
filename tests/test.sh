@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2016  # stubs need literal $, and ok/fail never fails
 # Run: bash tests/test.sh  (needs chezmoi; never touches your real home)
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,5 +45,111 @@ printf '#!/bin/sh\necho "unknown option: $1" >&2; exit 2\n' > "$STUB/fzf"
 chmod +x "$STUB"/*
 check "cat uses batcat when bat is missing" bash -c "PATH='$STUB'; shopt -s expand_aliases; . '$UB/.bashrc.d/40-aliases.sh'; [[ \$(alias cat) == *batcat* ]]"
 check "old fzf is silent" bash -c "out=\$(PATH='$STUB' '$BASH' -c \". '$UB/.bashrc.d/90-tools.sh'\" 2>&1); [ -z \"\$out\" ]"
+
+echo "== install.sh"
+# Local stand-ins for the tmux plugin repos, so the tests need no network
+for n in tpm tmux; do
+  git init -q "$ROOT/src-$n"
+  git -C "$ROOT/src-$n" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+done
+printf '[url "%s"]\n\tinsteadOf = https://github.com/tmux-plugins/tpm.git\n[url "%s"]\n\tinsteadOf = https://github.com/catppuccin/tmux.git\n' \
+  "$ROOT/src-tpm" "$ROOT/src-tmux" > "$ROOT/gitconfig"
+# Stubs record what would have been run
+BIN=$ROOT/bin; LOG=$ROOT/calls.log; mkdir -p "$BIN"
+for c in pacman yay apt-get flatpak mkinitcpio; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$c" "$LOG" > "$BIN/$c"
+done
+printf '#!/bin/sh\necho "sudo $*" >> "%s"\n[ "$1" = cp ] && exec "$@"\nexec "$@"\n' "$LOG" > "$BIN/sudo"
+# curl: log the URL and write a fake archive of the right shape
+cat > "$BIN/curl" <<CURL
+#!/usr/bin/env bash
+out= url=
+while [ \$# -gt 0 ]; do case \$1 in -o) out=\$2; shift;; -w) shift;; http*) url=\$1;; esac; shift; done
+echo "curl \$url" >> "$LOG"
+case \$url in
+  */lazygit/releases/latest) printf 'https://github.com/jesseduffield/lazygit/releases/tag/v9.9.9'; exit ;;
+esac
+d=\$(mktemp -d)
+case \$url in
+  *nvim-*) mkdir -p "\$d/nvim-linux-x86_64/bin"; printf '#!/bin/sh\necho NVIM v0.12.6\n' > "\$d/nvim-linux-x86_64/bin/nvim"; chmod +x "\$d/nvim-linux-x86_64/bin/nvim"; tar -czf "\$out" -C "\$d" nvim-linux-x86_64 ;;
+  *starship-*) echo x > "\$d/starship"; tar -czf "\$out" -C "\$d" starship ;;
+  *lazygit_*) echo x > "\$d/lazygit"; tar -czf "\$out" -C "\$d" lazygit ;;
+  *tree-sitter-*) echo x | gzip > "\$out" ;;
+esac
+rm -rf "\$d"
+CURL
+chmod +x "$BIN"/*
+
+inst() { # answer args...
+  local a=$1; shift
+  printf '%s\n' "$a" | env -u XDG_CONFIG_HOME -u XDG_DATA_HOME HOME="$H" GIT_CONFIG_GLOBAL="$ROOT/gitconfig" \
+    ETC_DIR="${ETC:-$ROOT/no-etc}" PATH="$BIN:$PATH" bash "${SRC:-$REPO}/install.sh" "$@" > "$ROOT/out" 2>&1
+}
+snapshot() { (cd "$H" && find . -type f ! -name chezmoistate.boltdb -exec md5sum {} + | sort); }
+backups() { find "$H" -maxdepth 1 -name '.dotfiles-backup-*' | wc -l; }
+
+new_home; echo mine > "$H/.bashrc"
+inst y arch; check "install succeeds" test $? -eq 0
+check "existing bashrc is replaced" grep -q bashrc.d "$H/.bashrc"
+check "old bashrc is backed up" bash -c "grep -qx mine '$H'/.dotfiles-backup-*/.bashrc"
+check "tmux plugins fetched" test -d "$H/.tmux/plugins/tpm/.git"
+check "no packages without --packages" test ! -e "$LOG"
+before=$(snapshot); n=$(backups)
+inst "" arch; check "second run succeeds without a prompt" bash -c "! grep -q 'Apply these' '$ROOT/out'"
+check "second run changes nothing" test "$before" = "$(snapshot)"
+check "second run makes no backup" test "$n" = "$(backups)"
+
+new_home; echo mine > "$H/.bashrc"; before=$(snapshot)
+inst n arch; check "answering no leaves home untouched" test "$before" = "$(snapshot)"
+inst y arch --dry-run; check "dry run leaves home untouched" test "$before" = "$(snapshot)"
+check "dry run shows the diff" grep -q bashrc "$ROOT/out"
+
+new_home; inst y; check "missing machine exits 2" test $? -eq 2
+inst y debian; check "unknown machine exits 2" test $? -eq 2
+check "bad arguments change nothing" test -z "$(ls -A "$H")"
+
+new_home; SRC="$ROOT/with space/repo"; mkdir -p "$SRC"; cp -R "$REPO/." "$SRC"
+inst y ubuntu-dev; check "clone path with spaces works" test -f "$H/.bashrc"
+check "chezmoi remembers that path" bash -c "[ \"\$(HOME='$H' chezmoi source-path)\" = '$SRC/home' ]"
+unset SRC
+new_home; inst y arch; inst y ubuntu-dev
+check "switching type succeeds" test -f "$H/.bashrc"
+check "new machine type is stored" bash -c "HOME='$H' chezmoi execute-template '{{ .machine }}' | grep -qx ubuntu-dev"
+
+echo "== packages"
+check "no package in both pacman and aur" bash -c "[ -z \"\$(comm -12 <(sort '$REPO/packages/arch/pacman.txt') <(sort '$REPO/packages/arch/aur.txt'))\" ]"
+check "chezmoi is in pacman list" grep -qx chezmoi "$REPO/packages/arch/pacman.txt"
+new_home; rm -f "$LOG"; inst y arch --packages
+check "arch installs pacman list as arguments" grep -q '^pacman -Syu --needed .*base-devel' "$LOG"
+check "arch installs aur list" grep -q '^yay -S --needed .*brave-bin' "$LOG"
+check "arch installs flatpaks" grep -q '^flatpak install .*com.bambulab.BambuStudio' "$LOG"
+new_home; rm -f "$LOG"; inst y ubuntu-dev --packages
+check "ubuntu installs apt list" grep -q '^apt-get install -y .*git-delta' "$LOG"
+check "ubuntu runs no pacman" bash -c "! grep -q pacman '$LOG'"
+check "nvim is installed" test -x "$H/.local/bin/nvim"
+check "starship is installed" test -x "$H/.local/bin/starship"
+check "lazygit is installed" test -x "$H/.local/bin/lazygit"
+check "tree-sitter is installed" test -x "$H/.local/bin/tree-sitter"
+check "lazygit url carries the version" grep -q 'v9.9.9/lazygit_9.9.9_linux_x86_64' "$LOG"
+new_home; rm -f "$LOG"; inst y ubuntu-dev --packages --dry-run
+check "dry run installs nothing" bash -c "[ ! -e '$LOG' ] && [ -z \"\$(ls -A '$H')\" ]"
+
+echo "== system"
+new_etc() { ETC=$(mktemp -d "$ROOT/etc.XXXXXX"); mkdir "$ETC/default"; echo old > "$ETC/pacman.conf"; echo old > "$ETC/mkinitcpio.conf"; echo 'GRUB_CMDLINE_LINUX_DEFAULT=""' > "$ETC/default/grub"; }
+new_etc; new_home; inst y arch                         # config first, so only /etc asks below
+rm -f "$LOG"; inst n arch --system
+check "no leaves etc alone" grep -qx old "$ETC/pacman.conf"
+inst y arch --system
+check "yes copies pacman.conf" cmp -s "$ETC/pacman.conf" "$REPO/system/arch/etc/pacman.conf"
+check "old etc file is kept" bash -c "grep -qx old '$ETC'/pacman.conf.bak-*"
+check "initramfs rebuilt" grep -q '^mkinitcpio -P' "$LOG"
+check "grub warning shown" grep -q 'nvidia_drm.modeset=1' "$ROOT/out"
+rm -f "$LOG"; inst "" arch --system
+check "identical etc: no prompt" bash -c "! grep -q 'Copy these' '$ROOT/out'"
+check "identical etc: no rebuild" test ! -e "$LOG"
+echo old > "$ETC/pacman.conf"; inst y arch --system
+check "rebuild only when mkinitcpio changed" bash -c "! grep -q mkinitcpio '$LOG'"
+inst y ubuntu-dev --system; check "system on ubuntu-dev exits 2" test $? -eq 2
+unset ETC
 
 echo; [ "$FAILS" -eq 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

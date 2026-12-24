@@ -1,0 +1,16 @@
+bash-completion
+bat
+build-essential
+curl
+eza
+fd-find
+fzf
+git
+git-delta
+less
+man-db
+openssh-client
+ripgrep
+tmux
+unzip
+zoxide
