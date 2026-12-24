@@ -191,4 +191,13 @@ check "files behind the symlink survive" grep -qx other "$H/real-config/other"
 
 check "sync recipe stages new files" grep -q 'chezmoi git -- add -A' "$REPO/README.md"
 
+echo "== real-machine dry run"
+new_home; printf '\n' > "$H/.bash_aliases"; mkdir -p "$H/.config/gtk-3.0" "$H/.config/gtk-4.0"
+for v in 3 4; do cp "$REPO"/home/dot_config/gtk-$v.0/*settings.ini "$H/.config/gtk-$v.0/settings.ini"; chmod 600 "$H/.config/gtk-$v.0/settings.ini"; done
+inst y arch --dry-run
+check "blank .bash_aliases is not deleted" bash -c "! grep -q 'a/.bash_aliases' '$ROOT/out'"
+check "gtk files keep mode 600" bash -c "! grep -q '^old mode' '$ROOT/out'"
+check "preview has no template warning" bash -c "! grep -q 'config file template has changed' '$ROOT/out'"
+check "dry run still writes nothing" test ! -e "$H/.config/chezmoi"
+
 echo; [ "$FAILS" -eq 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

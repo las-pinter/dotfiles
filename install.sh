@@ -213,10 +213,9 @@ apply_config() {
     say "Config"
     ensure_chezmoi || return 0
     # Preview with a throwaway chezmoi config, so that "no" leaves no trace
-    local q=${REPO_DIR//\\/\\\\}
-    q=${q//\"/\\\"}
-    printf 'sourceDir = "%s"\n[data]\nmachine = "%s"\n' "$q" "$MACHINE" > "$TMP/chezmoi.toml"
     local preview=(chezmoi --config "$TMP/chezmoi.toml" --persistent-state "$TMP/state.boltdb")
+    "${preview[@]}" init --config-path "$TMP/chezmoi.toml" --source="$REPO_DIR" \
+        --promptString "Machine type=$MACHINE"
     local status
     status=$("${preview[@]}" status --exclude=externals)
 
