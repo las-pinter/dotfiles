@@ -152,4 +152,43 @@ check "rebuild only when mkinitcpio changed" bash -c "! grep -q mkinitcpio '$LOG
 inst y ubuntu-dev --system; check "system on ubuntu-dev exits 2" test $? -eq 2
 unset ETC
 
+echo "== review fixes"
+# Plugin folders chezmoi cannot pull: move them aside instead of failing
+new_home; mkdir -p "$H/.tmux/plugins/tpm"; echo mine > "$H/.tmux/plugins/tpm/note"
+git clone -q "$ROOT/src-tmux" "$H/.tmux/plugins/tmux"
+git -C "$H/.tmux/plugins/tmux" remote set-url origin https://github.com/catppuccin/tmux.git
+git -C "$H/.tmux/plugins/tmux" checkout -q --detach
+inst y arch; check "install works with unpullable plugin folders" test $? -eq 0
+check "non-git plugin folder is kept in backup" bash -c "grep -qx mine '$H'/.dotfiles-backup-*/.tmux/plugins/tpm/note"
+check "detached plugin folder is replaced" git -C "$H/.tmux/plugins/tmux" symbolic-ref -q HEAD
+check "plain apply works afterwards" env HOME="$H" GIT_CONFIG_GLOBAL="$ROOT/gitconfig" chezmoi apply --force
+new_home; mkdir -p "$H/.tmux/plugins/tpm"; echo mine > "$H/.tmux/plugins/tpm/note"
+inst n arch; check "no keeps the plugin folder" grep -qx mine "$H/.tmux/plugins/tpm/note"
+
+# eza is not installed on a fresh machine
+new_home; inst y ubuntu-dev
+check "ls is not aliased without eza" bash -c "PATH='$STUB'; shopt -s expand_aliases; . '$H/.bashrc.d/40-aliases.sh'; ! alias ls"
+
+# a failed package step must not lose the initramfs rebuild
+new_etc; new_home; rm -f "$LOG"; mv "$BIN/pacman" "$ROOT/pacman.ok"
+printf '#!/bin/sh\nexit 1\n' > "$BIN/pacman"; chmod +x "$BIN/pacman"
+inst y arch --system --packages; check "failed packages stop the run" test $? -ne 0
+mv "$ROOT/pacman.ok" "$BIN/pacman"
+inst y arch --system
+check "initramfs is rebuilt on the next run" grep -q '^mkinitcpio -P' "$LOG"
+rm -f "$LOG"; inst y arch --system
+check "and only once" bash -c "! grep -qs mkinitcpio '$LOG'"
+unset ETC
+
+# things replaced by a file or folder are backed up too
+new_home; mkdir "$H/.bash_aliases"; echo keep > "$H/.bash_aliases/f"
+inst y arch
+check "folder in the way of a file is backed up" bash -c "grep -qx keep '$H'/.dotfiles-backup-*/.bash_aliases/f"
+new_home; mkdir "$H/real-config"; echo other > "$H/real-config/other"; ln -s real-config "$H/.config"
+inst y arch; check "symlinked .config installs" test $? -eq 0
+check "replaced symlink is recorded" bash -c "grep -q '.config -> real-config' '$H'/.dotfiles-backup-*/symlinks.txt"
+check "files behind the symlink survive" grep -qx other "$H/real-config/other"
+
+check "sync recipe stages new files" grep -q 'chezmoi git -- add -A' "$REPO/README.md"
+
 echo; [ "$FAILS" -eq 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

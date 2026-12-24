@@ -8,7 +8,7 @@ Managed with [chezmoi](https://chezmoi.io). `$HOME` gets ordinary files, not sym
 git clone https://github.com/las-pinter/dotfiles ~/dotfiles
 cd ~/dotfiles
 ./install.sh arch --dry-run      # look first
-./install.sh arch                # or: ubuntu-dev
+./install.sh arch                # on a fresh Ubuntu VM: ./install.sh ubuntu-dev --packages
 ```
 
 | Flag | Effect |
@@ -38,12 +38,13 @@ On the machine where you changed something:
 
 ```bash
 chezmoi re-add
-chezmoi git -- commit -am "what changed"
+chezmoi git -- add -A
+chezmoi git -- commit -m "what changed"
 chezmoi update          # pull with rebase, then apply
 chezmoi git push
 ```
 
-On the other machine: `chezmoi update`.
+On the other machine: `chezmoi update`. If it has unsaved edits of its own, run `re-add`, `add -A` and `commit` first.
 Do not run `re-add` between a plain `git pull` and `apply`: it puts the old local files back into the repo.
 
 ## Where things go

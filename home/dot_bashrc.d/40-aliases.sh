@@ -1,7 +1,9 @@
 # Aliases
-alias ls='eza --icons --group-directories-first'
-alias ll='eza -lah --icons --git --group-directories-first'
-alias lt='eza --tree --level=2 --icons'
+if command -v eza >/dev/null; then
+  alias ls='eza --icons --group-directories-first'
+  alias ll='eza -lah --icons --git --group-directories-first'
+  alias lt='eza --tree --level=2 --icons'
+fi
 # Debian and Ubuntu install bat as batcat
 if command -v bat >/dev/null; then
   alias cat='bat --paging=never'

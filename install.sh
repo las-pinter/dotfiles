@@ -5,7 +5,10 @@ set -euo pipefail
 REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ETC_DIR=${ETC_DIR:-/etc}
 STAMP=$(date +%Y%m%d-%H%M%S)
-MACHINE='' PACKAGES=0 SYSTEM=0 DRY_RUN=0 REBUILD_INITRAMFS=0
+MACHINE='' PACKAGES=0 SYSTEM=0 DRY_RUN=0
+BACKUP=$HOME/.dotfiles-backup-$STAMP
+# Stays on disk until the rebuild succeeds, so a failed run cannot lose it
+PENDING=$HOME/.local/state/dotfiles/initramfs-pending
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -55,7 +58,9 @@ apply_system() {
             dst=$ETC_DIR/${src##*/}
             [[ ! -e $dst ]] || sudo cp -p "$dst" "$dst.bak-$STAMP"
             sudo cp "$src" "$dst"
-            [[ ${src##*/} != mkinitcpio.conf ]] || REBUILD_INITRAMFS=1
+            if [[ ${src##*/} == mkinitcpio.conf ]]; then
+                mkdir -p "${PENDING%/*}" && : > "$PENDING"
+            fi
         done
     else
         echo "Left $ETC_DIR unchanged."
@@ -161,16 +166,47 @@ ensure_chezmoi() {
     fi
 }
 
-# Keep a copy of every existing file that apply is about to change or remove
+# Keep a copy of everything apply is about to overwrite, replace or remove
 backup_changed() {
-    local line path backup=$HOME/.dotfiles-backup-$STAMP
+    local line path target dirs
+    dirs=$("${preview[@]}" managed --include=dirs)
     while IFS= read -r line; do
+        [[ -n $line ]] || continue
         path=${line:3}
-        [[ -f $HOME/$path ]] || continue
-        mkdir -p "$backup/$(dirname "$path")"
-        cp -p "$HOME/$path" "$backup/$path"
+        target=$HOME/$path
+        if [[ -L $target ]]; then
+            # Note where it pointed. The files behind a folder link stay where they are
+            mkdir -p "$BACKUP"
+            echo "$path -> $(readlink "$target")" >> "$BACKUP/symlinks.txt"
+        fi
+        if [[ -f $target ]]; then
+            mkdir -p "$BACKUP/$(dirname "$path")"
+            cp -p "$target" "$BACKUP/$path"
+        elif [[ -d $target && ! -L $target ]] && ! grep -qxF -- "$path" <<< "$dirs"; then
+            mkdir -p "$BACKUP/$(dirname "$path")"
+            cp -a "$target" "$BACKUP/$path"
+        fi
     done <<< "$1"
-    [[ ! -d $backup ]] || echo "Old files saved in $backup"
+}
+
+# chezmoi runs "git pull" in existing plugin folders, which fails unless each
+# one is a clone of the same repo, on a branch, with no commits of its own
+unpullable_plugins() {
+    local entry dir want have
+    for entry in tpm=tmux-plugins/tpm tmux=catppuccin/tmux; do
+        dir=$HOME/.tmux/plugins/${entry%%=*}
+        want=${entry#*=}
+        [[ -e $dir ]] || continue
+        have=$(git -C "$dir" config remote.origin.url 2>/dev/null) || have=''
+        have=${have%/}
+        have=${have%.git}
+        if [[ -d $dir/.git && $have == *github.com[:/]"$want" ]] &&
+            git -C "$dir" symbolic-ref -q HEAD >/dev/null &&
+            [[ $(git -C "$dir" rev-list --count '@{upstream}..HEAD' 2>/dev/null) == 0 ]]; then
+            continue
+        fi
+        echo ".tmux/plugins/${entry%%=*}"
+    done
 }
 
 apply_config() {
@@ -184,11 +220,25 @@ apply_config() {
     local status
     status=$("${preview[@]}" status --exclude=externals)
 
-    if [[ -n $status ]]; then
+    local plugins
+    plugins=$(unpullable_plugins)
+
+    if [[ -n $status$plugins ]]; then
         "${preview[@]}" diff --exclude=externals --no-pager
+        if [[ -n $plugins ]]; then
+            echo "These plugin folders cannot be updated; they will be moved to $BACKUP and cloned again:"
+            echo "$plugins"
+        fi
         ((DRY_RUN)) && return 0
         confirm "Apply these changes to $HOME?" || { echo "Nothing changed."; exit 1; }
         backup_changed "$status"
+        local path
+        while IFS= read -r path; do
+            [[ -n $path ]] || continue
+            mkdir -p "$BACKUP/$(dirname "$path")"
+            mv "$HOME/$path" "$BACKUP/$path"
+        done <<< "$plugins"
+        [[ ! -d $BACKUP ]] || echo "Old files saved in $BACKUP"
     else
         echo "Config files already match."
         ((DRY_RUN)) && return 0
@@ -202,7 +252,10 @@ main() {
     # /etc first: a new pacman.conf (multilib) must be in place before packages
     if ((SYSTEM)); then apply_system; fi
     if ((PACKAGES)); then install_packages; fi
-    if ((REBUILD_INITRAMFS)); then run sudo mkinitcpio -P; fi
+    if ((SYSTEM)) && [[ -e $PENDING ]]; then
+        run sudo mkinitcpio -P
+        run rm -f "$PENDING"
+    fi
     apply_config
 }
 
