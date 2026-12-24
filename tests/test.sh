@@ -200,4 +200,30 @@ check "gtk files keep mode 600" bash -c "! grep -q '^old mode' '$ROOT/out'"
 check "preview has no template warning" bash -c "! grep -q 'config file template has changed' '$ROOT/out'"
 check "dry run still writes nothing" test ! -e "$H/.config/chezmoi"
 
+echo "== save-packages.sh"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+PK=$ROOT/pk; PB=$ROOT/pkbin; mkdir -p "$PK/packages/arch" "$PB"
+cp "$REPO/save-packages.sh" "$PK/" 2>/dev/null
+printf 'git\ngone\n' > "$PK/packages/arch/pacman.txt"; echo yay > "$PK/packages/arch/aur.txt"; echo org.old.App > "$PK/packages/arch/flatpak.txt"
+git init -q "$PK"; git -C "$PK" add -A; git -C "$PK" commit -qm init
+git init -q --bare "$ROOT/pk.git"; git -C "$PK" remote add origin "$ROOT/pk.git"; git -C "$PK" push -qu origin HEAD
+printf '#!/bin/sh\ncase $1 in -Qqen) printf "zsh\\ngit\\n";; -Qqem) printf "yay\\nyay-debug\\nbrave-bin\\n";; esac\n' > "$PB/pacman"
+printf '#!/bin/sh\necho org.new.App\n' > "$PB/flatpak"; chmod +x "$PB"/*
+save() { PATH="$PB:$PATH" bash "$PK/save-packages.sh" "$@" > "$ROOT/out" 2>&1; }
+list_is() { [ "$(tr '\n' ' ' < "$PK/packages/arch/$1.txt")" = "$2 " ]; }
+save --dry-run
+check "dry run shows additions and removals" bash -c "grep -q '+ zsh' '$ROOT/out' && grep -q -- '- gone' '$ROOT/out'"
+check "dry run changes no list" list_is pacman "git gone"
+echo unrelated > "$PK/other"; git -C "$PK" add other
+save; check "save succeeds" test $? -eq 0
+check "pacman list mirrors the machine" list_is pacman "git zsh"
+check "aur list skips debug packages" list_is aur "brave-bin yay"
+check "flatpak list updated" list_is flatpak "org.new.App"
+check "change is pushed" test "$(git -C "$PK" rev-parse HEAD)" = "$(git -C "$ROOT/pk.git" rev-parse HEAD)"
+check "only the lists are committed" bash -c "! git -C '$PK' show --name-only --format= HEAD | grep -qx other"
+head=$(git -C "$PK" rev-parse HEAD); save
+check "second run makes no commit" test "$head" = "$(git -C "$PK" rev-parse HEAD)"
+printf '#!/bin/sh\nexit 1\n' > "$PB/pacman"; save
+check "a failing pacman does not empty the lists" list_is pacman "git zsh"
+
 echo; [ "$FAILS" -eq 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

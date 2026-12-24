@@ -32,6 +32,16 @@ After the first install of the tmux config, press `prefix + I` inside tmux to in
 | Track a new file | `chezmoi add <file>` |
 | Preview, apply | `chezmoi diff`, `chezmoi apply` |
 
+## Package lists (Arch)
+
+```bash
+./save-packages.sh --dry-run    # what would change
+./save-packages.sh              # update the lists, commit, push
+```
+
+The lists mirror the machine: uninstalled packages are removed from them.
+The `ubuntu-dev` list is kept short by hand.
+
 ## Syncing machines
 
 On the machine where you changed something:
@@ -53,7 +63,7 @@ Do not run `re-add` between a plain `git pull` and `apply`: it puts the old loca
 |---|---|
 | `home/` | Config, in chezmoi naming (`dot_bashrc` is `~/.bashrc`) |
 | `home/.chezmoiignore` | Which files a machine type skips |
-| `packages/<machine>/` | Package lists, edited by hand |
+| `packages/<machine>/` | Package lists |
 | `system/arch/etc/` | Files for `/etc` |
 
 Machine-only Git settings go in `~/.gitconfig.local`, which is not tracked.
