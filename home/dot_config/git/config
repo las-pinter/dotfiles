@@ -2,7 +2,7 @@
     path = ~/.gitconfig.local
 
 [core]
-    editor = /usr/bin/nvim
+    editor = nvim
     pager = delta
 
 [interactive]

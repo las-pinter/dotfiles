@@ -1,0 +1,7 @@
+# Desktop-only files. Target paths, one per line.
+{{ if ne .machine "arch" }}
+.bashrc.d/45-arch.sh
+.config/ghostty
+.config/gtk-3.0
+.config/gtk-4.0
+{{ end }}

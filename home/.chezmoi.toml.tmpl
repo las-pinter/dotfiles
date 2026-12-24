@@ -1,0 +1,5 @@
+{{- $machine := promptStringOnce . "machine" "Machine type" -}}
+sourceDir = {{ .chezmoi.workingTree | quote }}
+
+[data]
+    machine = {{ $machine | quote }}
